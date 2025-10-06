@@ -18,40 +18,17 @@ from simple_view.pagination.base import Paginator
 from simple_view.pagination.sources import SQLAlchemyRowSource, SourceModelTranslator
 from simple_view.pagination.templates import LimitOffsetSliceMixin
 
-
+# Определяем pydantic модель для параметров пагинации. Будет использоваться по всему проекту
 class LimitOffsetParams(BaseModel):
     limit: int = Field(default=2)
     offset: int = Field(default=0)
 
 
-class CustomParams(LimitOffsetParams, BaseModel):
-    search: str | None = None
-    a1: str | None = None
-    a2: list[str] | None = None
-    b1: int | None = None
-    b2: int | None = None
-    sum_b1b2: int | None = None
-    concat_a1a2: str | None = None
-    sort_by: list[typing.Literal['a1', 'a2', 'b1', 'b2', 'sum_b1b2']] | None = None
-
-
+# Определяем, как будет выглядеть тело ответа в ручках с пагинацией
 class ResponseMeta(BaseModel):
     limit: int
     offset: int
     count: int
-
-
-class Item1(BaseModel):
-    a1_field: str
-    a2_field: str
-    b1_field: int
-    b2_field: int
-
-
-class Item2(BaseModel):
-    a1_f: str
-    a2_f: str
-    b1_f: int
 
 
 class Response[T](BaseModel):
@@ -59,6 +36,7 @@ class Response[T](BaseModel):
     items: list[T]
 
 
+# Определяем логику работы пагинатора. Пагинатор будет использоваться всеми ручками
 class SimplePaginator(LimitOffsetSliceMixin, Paginator):
     limit_extractor = Function(lambda x: x.limit)
     offset_extractor = Function(lambda x: x.offset)
@@ -77,19 +55,54 @@ class SimplePaginator(LimitOffsetSliceMixin, Paginator):
         )
 
 
+# Определяем специфичные параметры для ручек, наследуем общие параметры.
+class CustomParams(LimitOffsetParams, BaseModel):
+    search: str | None = None  # Поиск значения в нескольких полях
+    a1: str | None = None # Поиск значения в связанной таблице
+    a2: list[str] | None = None # Поиск одного из перечисленных значений
+    b1: int | None = None # Поиск значения в целевой таблице
+    b2: int | None = None
+    sum_b1b2: int | None = None # Сумма полей целевой таблицы
+    concat_a1a2: str | None = None # Конкатенация полей связанной таблицы
+    sort_by: list[typing.Literal['a1', 'a2', 'b1', 'b2', 'sum_b1b2']] | None = None # Варианты сортировки
+
+
+# Для примера определим 2 разных представления данных.
+class Item1(BaseModel):
+    a1_field: str
+    a2_field: str
+    b1_field: int
+    b2_field: int
+
+
+class Item2(BaseModel):
+    a1_f: str
+    a2_f: str
+    b1_f: int
+
+
+# Примерный вид репозитория.
 class Repository:
+    # Конфигурация фильтрации
     filter_condition_builder = And([
+        # Первый аргумент - условие для сравнения
+        # Второй аргумент - описание способа извлечь значение фильтра из переданного контекста
         Optional(Exact(A.a1, IsNotNone(Attribute('a1')))),
         Optional(In(A.a2, IsNotNone(Attribute('a2')))),
         Optional(Exact(B.b1, IsNotNone(Attribute('b1')))),
         Optional(Exact(B.b2, IsNotNone(Attribute('b2')))),
+        # Этого поля нет в запросе
         Optional(Exact(B.b1 + B.b2, IsNotNone(Attribute('sum_b1b2')))),
         Optional(Or([
             Exact(A.a1, IsNotNone(Attribute('search'))),
             Exact(A.a2, IsNotNone(Attribute('search'))),
         ])),
+        # это поле есть в запросе, но оно получение через SQL запрос и не декларировано в таблицах
         Optional(Exact(column('concat_a1a2'), IsNotNone(Attribute('concat_a1a2'))))
     ])
+    # Конфигурация сортировки
+    # Первый аргумент - это описание способа извлечь метку сортировки из переданного контекста
+    # Второй аргумент - это сопоставление меток с условием сортировки
     order_condition_builder = BaseTemplateOrderConditionBuilder(
         order_aliases_extractor=IsNotNone(Attribute('sort_by')),
         order_condition_create_strategy=MinusPrefixColumnMapOrderConditionCreateStrategy(
@@ -107,6 +120,7 @@ class Repository:
         return SQLAlchemyRowSource(self.session, stmt)
 
 
+# Определение вариаций представления данных
 class Adapter1(SourceModelTranslator):
     def translate_to_response_model(self, raw_model):
         return Item1(
@@ -125,7 +139,10 @@ class Adapter2(SourceModelTranslator):
             b1_f=raw_model[0].b1,
         )
 
-
+# В данном кейсе пагинация и фильтрация/сортировка отделены.
+# Это сделано для того, чтобы можно было на 1 результат вызова репозитория создавать разные представления.
+# Есть идеи доработок, чтобы срез применять на уровне репозитория, чтобы создавался новый Source.
+# Но это не цель данного примера
 class UseCase:
     def __init__(self, repo, adapter):
         self.repo = repo
