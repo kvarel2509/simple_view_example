@@ -1,0 +1,2 @@
+class ValueIsNotFoundInContext(Exception):
+    pass
